@@ -24,6 +24,23 @@ local m_MissionName = _BZCCDatabase.Missions.ISDF17
 -- Time between "Supplies" for difficulty.
 local SupplyDropCooldown = { 20, 30, 40 }
 
+-- Weapons for the fishies for difficulty.
+local FishWeapons = { "gcoretur", "giongn_c", "ggauss_c" }
+
+-- Weapons for the Scouts for difficulty.
+local ScoutWeapons = { "gsplasma_c", "gsonic_c", "garc_c" }
+
+-- Constants that don't require sync.
+local NEW_PLAYER_HEALTH = 4000
+local MAX_TIME_VALUE = 999999.9
+
+local FISH_ODF = 'fc111100'
+local NOZ_MINE_ODF = 'noz_mine'
+local NOZ_ODF = 'ibnozz01_x'
+local SCOUT_ODF = 'fvscout_r'
+local STASIS_ODF = 'gshield'
+local MINE_ODF = 'Cseeker'
+
 local MissionPhase = {
     FIND_CORE = 1,
     BOSS = 2,
@@ -34,6 +51,21 @@ local FindCoreState = {
     INTRO = 1,
     INTRO_MESSAGE = 2,
     SHIELD_PHASE = 3
+}
+
+local BossState = {
+    INTRO = 1,
+    HIGHLIGHT = 2,
+    RAISE_SHIELDS = 3,
+    FIGHT = 4,
+    LOWER_SHIELDS = 5
+}
+
+local RetreatState = {
+    INTRO = 1,
+    YELL = 2,
+    TIMER = 3,
+    RUN = 4
 }
 
 local Mission = {
@@ -84,6 +116,8 @@ local Mission = {
     m_Turret2 = nil,
     m_Turret3 = nil,
 
+    m_Dropship = nil,
+
     m_Dropper1 = nil,
     m_Dropper1b = nil,
     m_Dropper2 = nil,
@@ -103,6 +137,11 @@ local Mission = {
     m_Noz3 = nil,
     m_Noz4 = nil,
 
+    m_Noz1Shield = nil,
+    m_Noz2Shield = nil,
+    m_Noz3Shield = nil,
+    m_Noz4Shield = nil,
+ 
     m_Spawner1 = nil,
     m_Spawner2 = nil,
     m_Spawner3 = nil,
@@ -125,19 +164,53 @@ local Mission = {
 
     m_SupplyTransport = nil,
 
+    m_CoreAlarmSound = nil,
+
+    m_BossObjects = {},
+
+    m_DeadNozzleCount = 0,
+
+    m_ShieldADown = false,
+    m_ShieldBDown = false,
+    m_ShieldCDown = false,
+    m_ShieldDDown = false,
+    m_ShieldEDown = false,
+    m_ShieldFDown = false,
+
+    m_SwapTurret1 = false,
+    m_SwapTurret2 = false,
+    m_SwapTurret3 = false,
+
     m_FirstObjectiveSet = false,
     m_RobotMessagePlayed = false,
     m_ShieldDoorsPlayed = false,
+    m_NearCorePlayed = false,
+    m_ShieldsLowered = false,
+
+    m_BossMinesSpawned = false,
+    m_BossFishSpawned = false,
+    m_BossScionSpawned = false,
+
+    m_CrystalSide = false,
+    m_CrystalSpinSide = false,
+    m_CrystalFall = false,
 
     m_IsCooperativeMode = false,
     m_StartDone = false,
     m_MissionOver = false,
 
+    m_PowerDownSoundTime = MAX_TIME_VALUE,
     m_SupplyTransportDelayTime = 0,
     m_MissionDelayTime = 0,
 
+    m_BossFishSpawnDelay = 0,
+    m_BossScionSpawnDelay = 0,
+    m_CrystalSpinSideTime = 0,
+
     m_CurrentPhase = MissionPhase.FIND_CORE,
-    m_FindCorePhase = FindCoreState.INTRO
+    m_FindCorePhase = FindCoreState.INTRO,
+    m_BossPhase = BossState.INTRO,
+    m_RetreatPhase = RetreatState.INTRO
 }
 
 -- =========================
@@ -171,6 +244,8 @@ local FindCoreHandlers = {
         -- Give all of our players the right weapon.
         for i = 1, _Cooperative.m_TotalPlayerCount do
             local pHandle = GetPlayerHandle(i)
+            SetMaxHealth(pHandle, NEW_PLAYER_HEALTH)
+            SetCurHealth(pHandle, NEW_PLAYER_HEALTH)
             GiveWeapon(pHandle, "gspstab_c")
         end
 
@@ -222,6 +297,11 @@ local FindCoreHandlers = {
         Mission.m_Noz3 = GetHandle("noz3")
         Mission.m_Noz4 = GetHandle("noz4")
 
+        SetMaxHealth(Mission.m_Noz1, 0)
+        SetMaxHealth(Mission.m_Noz2, 0)
+        SetMaxHealth(Mission.m_Noz3, 0)
+        SetMaxHealth(Mission.m_Noz4, 0)
+
         Mission.m_Spawner1 = GetHandle("spawner1")
         Mission.m_Spawner2 = GetHandle("spawner2")
         Mission.m_Spawner3 = GetHandle("spawner3")
@@ -244,18 +324,30 @@ local FindCoreHandlers = {
 
         Mission.m_SupplyTransport = GetHandle("SupplyTransport")
 
+        -- REMOVE THIS!
+        RemoveObject(Mission.m_ShieldE)
+
+        SetPosition(GetPlayerHandle(1), "core_debug")
+        Mission.m_ShieldFDown = true
+        RemoveObject(Mission.m_ShieldF)
+        -- END REMOVE THIS
+
         Mission.m_SupplyTransportDelayTime = Mission.m_MissionTime + SecondsToTurns(SupplyDropCooldown[Mission.m_MissionDifficulty])
         Mission.m_MissionDelayTime = Mission.m_MissionTime + SecondsToTurns(2)
         Mission.m_FindCorePhase = FindCoreState.INTRO_MESSAGE
     end,
     [FindCoreState.INTRO_MESSAGE] = function()
-        if (Mission.m_MissionDelayTime > Mission.m_MissionTime) then return end
+        if (Mission.m_MissionDelayTime > Mission.m_MissionTime) then
+            return
+        end
 
         playAudioWithDelay("isdf1701.wav", 13.5)
         Mission.m_FindCorePhase = FindCoreState.SHIELD_PHASE
     end,
     [FindCoreState.SHIELD_PHASE] = function()
-        if (not IsAudioMessageFinished(Mission.m_Audioclip, Mission.m_AudioTimer, Mission.m_MissionTime, Mission.m_IsCooperativeMode)) then return end
+        if (not IsAudioMessageFinished(Mission.m_Audioclip, Mission.m_AudioTimer, Mission.m_MissionTime, Mission.m_IsCooperativeMode)) then
+            return
+        end
 
         if (not Mission.m_FirstObjectiveSet) then
             AddObjectiveOverride("isdf1701.otf", "WHITE", 10, true, Mission.m_IsCooperativeMode)
@@ -267,7 +359,7 @@ local FindCoreHandlers = {
             Mission.m_RobotMessagePlayed = true
         end
 
-        if (not Mission.m_ShieldDoorsPlayed) then
+        if (not Mission.m_ShieldDoorsPlayed and not Mission.m_ShieldADown and not Mission.m_ShieldBDown) then
             local check1 = IsPlayerWithinDistance(Mission.m_ShieldA, 50, _Cooperative.GetTotalPlayers())
             local check2 = IsPlayerWithinDistance(Mission.m_ShieldB, 50, _Cooperative.GetTotalPlayers())
 
@@ -276,6 +368,287 @@ local FindCoreHandlers = {
                 Mission.m_ShieldDoorsPlayed = true
             end
         end
+
+        if (Mission.m_PowerDownSoundTime < Mission.m_MissionTime) then
+            AudioMessage("tcmort02.wav")
+            Mission.m_PowerDownSoundTime = Mission.m_MissionTime + SecondsToTurns(MAX_TIME_VALUE)
+        end
+
+        if (not Mission.m_ShieldADown and not IsAround(Mission.m_TriggerA)) then
+            TriggerPowerDownSound()
+
+            Mission.m_HolderA = ReplaceObject(Mission.m_HolderA, "cbhangd2")
+            Mission.m_ShieldA = ReplaceObject(Mission.m_ShieldA, "cbroad04")
+
+            RemoveObject(Mission.m_SoundPoleA)
+            RemoveObject(Mission.m_SoundShieldA)
+
+            Mission.m_ShieldADown = true
+        end
+
+        if (not Mission.m_ShieldBDown and not IsAround(Mission.m_TriggerB)) then
+            TriggerPowerDownSound()
+
+            Mission.m_HolderB = ReplaceObject(Mission.m_HolderB, "cbhangd2")
+            Mission.m_ShieldB = ReplaceObject(Mission.m_ShieldB, "cbroad04")
+
+            RemoveObject(Mission.m_SoundPoleB)
+            RemoveObject(Mission.m_SoundShieldB)
+
+            Mission.m_ShieldBDown = true
+        end
+
+        if (not Mission.m_ShieldCDown and not IsAround(Mission.m_TriggerC)) then
+            TriggerPowerDownSound()
+
+            Mission.m_HolderC = ReplaceObject(Mission.m_HolderC, "cbhangd2")
+            Mission.m_ShieldC = ReplaceObject(Mission.m_ShieldC, "cbroad04")
+
+            RemoveObject(Mission.m_SoundPoleC)
+            RemoveObject(Mission.m_SoundShieldC)
+
+            Mission.m_ShieldCDown = true
+        end
+
+        if (not Mission.m_ShieldDDown and not IsAround(Mission.m_TriggerD)) then
+            TriggerPowerDownSound()
+
+            Mission.m_HolderD = ReplaceObject(Mission.m_HolderD, "cbhangd2")
+            Mission.m_ShieldD = ReplaceObject(Mission.m_ShieldD, "cbroad04")
+
+            RemoveObject(Mission.m_SoundPoleD)
+            RemoveObject(Mission.m_SoundShieldD)
+
+            Mission.m_ShieldDDown = true
+        end
+
+        if (not Mission.m_ShieldEDown and not IsAround(Mission.m_TriggerE)) then
+            TriggerPowerDownSound()
+
+            Mission.m_HolderE = ReplaceObject(Mission.m_HolderE, "cbhangd2")
+            Mission.m_ShieldE = ReplaceObject(Mission.m_ShieldE, "cbroad04")
+
+            RemoveObject(Mission.m_SoundPoleE)
+            RemoveObject(Mission.m_SoundShieldE)
+
+            Mission.m_ShieldEDown = true
+        end
+
+        if (not Mission.m_ShieldFDown and not IsAround(Mission.m_TriggerF)) then
+            TriggerPowerDownSound()
+
+            Mission.m_HolderF = ReplaceObject(Mission.m_HolderF, "cbhangd2")
+            Mission.m_ShieldF = ReplaceObject(Mission.m_ShieldF, "cbroad04")
+
+            RemoveObject(Mission.m_SoundPoleF)
+            RemoveObject(Mission.m_SoundShieldF)
+
+            Mission.m_ShieldFDown = true
+        end
+
+        if (not Mission.m_SwapTurret1 and not GetTap(Mission.m_Turret1, 0)) then
+            SetTeamNum(Mission.m_Turret1, 0)
+            Mission.m_SwapTurret1 = true
+        end
+
+        if (not Mission.m_SwapTurret2 and not GetTap(Mission.m_Turret2, 0)) then
+            SetTeamNum(Mission.m_Turret2, 0)
+            Mission.m_SwapTurret2 = true
+        end
+
+        if (not Mission.m_SwapTurret3 and not GetTap(Mission.m_Turret3, 0)) then
+            SetTeamNum(Mission.m_Turret3, 0)
+            Mission.m_SwapTurret3 = true
+        end
+
+        if (not Mission.m_NearCorePlayed and IsPlayerWithinDistance(Mission.m_Core, 400, _Cooperative.m_TotalPlayerCount)) then
+            playAudioWithDelay("isdf1704.wav", 3.5)
+            Mission.m_NearCorePlayed = true
+        end
+
+        if (Mission.m_ShieldFDown and IsPlayerWithinDistance(Mission.m_Core, 260, _Cooperative.m_TotalPlayerCount)) then
+            Mission.m_CurrentPhase = MissionPhase.BOSS
+        end
+    end
+}
+
+local BossHandlers = {
+    [BossState.INTRO] = function()
+        if (not IsAudioMessageFinished(Mission.m_Audioclip, Mission.m_AudioTimer, Mission.m_MissionTime, Mission.m_IsCooperativeMode)) then
+            return
+        end
+
+        playAudioWithDelay("isdf1705.wav", 6.5)
+        Mission.m_BossPhase = BossState.HIGHLIGHT
+    end,
+    [BossState.HIGHLIGHT] = function()
+        if (not IsAudioMessageFinished(Mission.m_Audioclip, Mission.m_AudioTimer, Mission.m_MissionTime, Mission.m_IsCooperativeMode)) then
+            return
+        end
+
+        local nozzleNameTranslated = TranslateString("Mission1701")
+
+        SetObjectiveName(Mission.m_Noz1, nozzleNameTranslated)
+        SetObjectiveName(Mission.m_Noz2, nozzleNameTranslated)
+        SetObjectiveName(Mission.m_Noz3, nozzleNameTranslated)
+        SetObjectiveName(Mission.m_Noz4, nozzleNameTranslated)
+
+        SetTeamNum(Mission.m_Noz1, Mission.m_EnemyTeam)
+        SetTeamNum(Mission.m_Noz2, Mission.m_EnemyTeam)
+        SetTeamNum(Mission.m_Noz3, Mission.m_EnemyTeam)
+        SetTeamNum(Mission.m_Noz4, Mission.m_EnemyTeam)
+
+        Mission.m_BossPhase = BossState.RAISE_SHIELDS
+    end,
+    [BossState.RAISE_SHIELDS] = function()
+        -- The sequence here is pretty simple. The nozzles become unkillable until the player kills all hostile objects in
+        -- the room. We could start by spawning mines and then spawning a couple of robot defenders.
+        -- Start by playing the alarm sound at a lower volume as to not annoy people too much.
+        Mission.m_CoreAlarmSound = StartSoundEffect("CoreAlarm.wav")
+
+        if (IsAround(Mission.m_Noz1)) then
+            Mission.m_Noz1Shield = BuildObject(NOZ_MINE_ODF, Mission.m_EnemyTeam, GetPosition(Mission.m_Noz1))
+            SetMaxHealth(Mission.m_Noz1, 0)
+            SetObjectiveOff(Mission.m_Noz1)
+        end
+
+        if (IsAround(Mission.m_Noz2)) then
+            Mission.m_Noz2Shield = BuildObject(NOZ_MINE_ODF, Mission.m_EnemyTeam, GetPosition(Mission.m_Noz2))
+            SetMaxHealth(Mission.m_Noz2, 0)
+            SetObjectiveOff(Mission.m_Noz2)
+        end
+
+        if (IsAround(Mission.m_Noz3)) then
+            Mission.m_Noz3Shield = BuildObject(NOZ_MINE_ODF, Mission.m_EnemyTeam, GetPosition(Mission.m_Noz3))
+            SetMaxHealth(Mission.m_Noz3, 0)
+            SetObjectiveOff(Mission.m_Noz3)
+        end
+
+        if (IsAround(Mission.m_Noz4)) then
+            Mission.m_Noz4Shield = BuildObject(NOZ_MINE_ODF, Mission.m_EnemyTeam, GetPosition(Mission.m_Noz4))
+            SetMaxHealth(Mission.m_Noz4, 0)
+            SetObjectiveOff(Mission.m_Noz4)
+        end
+
+        Mission.m_BossObjects = {}
+
+        Mission.m_BossFishSpawned = false
+        Mission.m_BossMinesSpawned = false
+        Mission.m_BossScionSpawned = false
+
+        Mission.m_BossFishSpawnDelay = Mission.m_MissionTime + SecondsToTurns(4)
+        Mission.m_BossScionSpawnDelay = Mission.m_MissionTime + SecondsToTurns(8)
+
+        Mission.m_ShieldsLowered = false
+
+        Mission.m_BossPhase = BossState.FIGHT
+    end,
+    [BossState.FIGHT] = function()
+        if (not Mission.m_BossMinesSpawned) then
+            SpawnBossMine(Mission.m_Spawner1)
+            SpawnBossMine(Mission.m_Spawner2)
+            SpawnBossMine(Mission.m_Spawner3)
+            SpawnBossMine(Mission.m_Spawner4)
+            SpawnBossMine(Mission.m_Spawner5)
+            Mission.m_BossMinesSpawned = true
+        end
+
+        if (not Mission.m_BossFishSpawned and Mission.m_BossFishSpawnDelay < Mission.m_MissionTime) then
+            SpawnBossFish(Mission.m_Spawner2)
+            SpawnBossFish(Mission.m_Spawner4)
+            Mission.m_BossFishSpawned = true
+        end
+
+        if (not Mission.m_BossScionSpawned and Mission.m_BossScionSpawnDelay < Mission.m_MissionTime) then
+            for i = 1, 2 do
+                local unit = BuildObjectAtSafePath(SCOUT_ODF, Mission.m_EnemyTeam, "scion_spawn_" .. i .. "_a", "scion_spawn_" .. i .. "_b", _Cooperative.m_TotalPlayerCount)
+                SetObjectiveOn(unit)
+                AddHandleToBossObjects(unit)
+                Goto(unit, "scion_" .. i .. "_go")
+            end
+
+            Mission.m_BossScionSpawned = true
+        end
+
+        if (Mission.m_BossMinesSpawned and Mission.m_BossFishSpawned and Mission.m_BossScionSpawned) then
+            Mission.m_BossPhase = BossState.LOWER_SHIELDS
+        end
+    end,
+    [BossState.LOWER_SHIELDS] = function()
+        if (Mission.m_ShieldsLowered) then
+            return
+        end
+
+        -- Run through and check if all of the boss objects are dead. If so, lower shields, stop the alarm, and let the player kill a nozzle.
+        for _, unit in pairs(Mission.m_BossObjects) do
+            if (IsAliveAndEnemy(unit, Mission.m_EnemyTeam)) then
+                return
+            end
+        end
+
+        StopSoundEffect(Mission.m_CoreAlarmSound)
+
+        if (IsAround(Mission.m_Noz1)) then
+            RemoveObject(Mission.m_Noz1Shield)
+            ResetNozzleHealthAndHighlight(Mission.m_Noz1)
+        end
+
+        if (IsAround(Mission.m_Noz2)) then
+            RemoveObject(Mission.m_Noz2Shield)
+            ResetNozzleHealthAndHighlight(Mission.m_Noz2)
+        end
+
+        if (IsAround(Mission.m_Noz3)) then
+            RemoveObject(Mission.m_Noz3Shield)
+            ResetNozzleHealthAndHighlight(Mission.m_Noz3)
+        end
+
+        if (IsAround(Mission.m_Noz4)) then
+            RemoveObject(Mission.m_Noz4Shield)
+            ResetNozzleHealthAndHighlight(Mission.m_Noz4)
+        end
+
+        Mission.m_ShieldsLowered = true
+    end
+}
+
+local RetreatHandlers = {
+    [RetreatState.INTRO] = function()
+        if (Mission.m_MissionTime < Mission.m_MissionDelayTime) then
+            return
+        end
+
+        Mission.m_Dropship = BuildObject("ivpdrop2", Mission.m_HostTeam , "dropship_spawn")
+        StartEarthQuake(15)
+        Mission.m_MissionDelayTime = Mission.m_MissionTime + SecondsToTurns(1.5)
+
+        Mission.m_RetreatPhase = RetreatState.YELL
+    end,
+    [RetreatState.YELL] = function()
+        if (Mission.m_MissionTime < Mission.m_MissionDelayTime) then
+            return
+        end
+
+        playAudioWithDelay("isdf1702.wav", 9.5)
+
+        Mission.m_RetreatPhase = RetreatState.TIMER
+    end,
+    [RetreatState.TIMER] = function()
+        if (not IsAudioMessageFinished(Mission.m_Audioclip, Mission.m_AudioTimer, Mission.m_MissionTime, Mission.m_IsCooperativeMode)) then
+            return
+        end
+
+        SetObjectiveName(Mission.m_Dropship, TranslateString("Mission1702"))
+        SetObjectiveOn(Mission.m_Dropship)
+        SetAnimation(Mission.m_Dropship, "deploy", 1)
+
+        StartCockpitTimer(100, 60, 10)
+
+        AddObjectiveOverride("isdf1703.otf", "WHITE", 10, true, Mission.m_IsCooperativeMode)
+
+        Mission.m_RetreatPhase = RetreatState.RUN
+    end,
+    [RetreatState.RUN] = function()
     end
 }
 
@@ -294,6 +667,8 @@ function InitialSetup()
     else
         Mission.m_MissionDifficulty = IFace_GetInteger("options.play.difficulty") + 1
     end
+
+    PreloadODF(SCOUT_ODF)
 end
 
 function Save()
@@ -324,8 +699,43 @@ function AddObject(h)
     local teamNum = GetTeamNum(h)
     if (teamNum == Mission.m_EnemyTeam) then
         SetSkill(h, Mission.m_MissionDifficulty)
+
+        if (IsPerson(h)) then
+            RemoveObject(h)
+            return
+        end
+
+        local cfg = GetCfg(h)
+
+        if (cfg == FISH_ODF) then
+            GiveWeapon(h, FishWeapons[Mission.m_MissionDifficulty])
+            return
+        end
+
+        if (cfg == SCOUT_ODF) then
+            GiveWeapon(h, ScoutWeapons[Mission.m_MissionDifficulty])
+
+            if (Mission.m_MissionDifficulty > _BZCCDatabase.Difficulty.DIFFICULTY_EASY) then
+                GiveWeapon(h, STASIS_ODF)
+            end
+
+            return
+        end
     elseif (teamNum < Mission.m_AlliedTeam and teamNum > 0) then
         SetSkill(h, 3)
+    end
+end
+
+function DeleteObject(h)
+    if (GetCfg(h) == NOZ_ODF) then
+        Mission.m_DeadNozzleCount = Mission.m_DeadNozzleCount + 1
+
+        if (Mission.m_DeadNozzleCount == 4) then
+            Mission.m_MissionDelayTime = Mission.m_MissionTime + SecondsToTurns(5)
+            Mission.m_CurrentPhase = MissionPhase.RETREAT
+        else
+            Mission.m_BossPhase = BossState.RAISE_SHIELDS
+        end
     end
 end
 
@@ -349,22 +759,41 @@ function Update()
         if (Mission.m_StartDone) then
             if (Mission.m_CurrentPhase == MissionPhase.FIND_CORE) then
                 FindCoreHandlers[Mission.m_FindCorePhase]()
+            elseif (Mission.m_CurrentPhase == MissionPhase.BOSS) then
+                BossHandlers[Mission.m_BossPhase]()
+            elseif (Mission.m_CurrentPhase == MissionPhase.RETREAT) then
+                RetreatHandlers[Mission.m_RetreatPhase]()
+            end
+
+            -- Handles the animations for the big core crystal.
+            if (not Mission.m_CrystalSide and Mission.m_DeadNozzleCount == 2) then
+                SetAnimation(Mission.m_BigDaddy, "side", 1)
+                Mission.m_CrystalSpinSideTime = Mission.m_MissionTime + SecondsToTurns(5)
+                Mission.m_CrystalSide = true
+            elseif (Mission.m_CrystalSide and not Mission.m_CrystalSpinSide and Mission.m_CrystalSpinSideTime < Mission.m_MissionTime) then
+                SetAnimation(Mission.m_BigDaddy, "spinside", 1)
+                Mission.m_CrystalSpinSide = true
+            elseif (Mission.m_CrystalSpinSide and not Mission.m_CrystalFall and Mission.m_DeadNozzleCount == 4) then
+                SetAnimation(Mission.m_BigDaddy, "fall", 1)
+                Mission.m_CrystalFall = true
             end
 
             -- Drop Service Pods from the Supply Transport every 20 seconds for a player.
             -- Mimics a forgotten feature from the Demo DLL :)
             if (IsAlive(Mission.m_SupplyTransport) and Mission.m_SupplyTransportDelayTime < Mission.m_MissionTime) then
                 -- Reset this based on difficulty.
-                Mission.m_SupplyTransportDelayTime = Mission.m_MissionTime + SecondsToTurns(SupplyDropCooldown[Mission.m_MissionDifficulty])
+                Mission.m_SupplyTransportDelayTime = Mission.m_MissionTime +
+                    SecondsToTurns(SupplyDropCooldown[Mission.m_MissionDifficulty])
 
-                -- For each player that's around, spawn a Service Pod. 
+                -- For each player that's around, spawn a Service Pod.
                 for i = 1, _Cooperative.m_TotalPlayerCount do
-                    local pos = GetPosition(Mission.m_SupplyTransport)
-                    local offset = (-8 * i)
-                    pos.x = offset
-                    StartSoundEffect("iapc04.wav", Mission.m_SupplyTransport)
+                    local pos = GetPositionNear(Mission.m_SupplyTransport, 16, 16)
+                    pos.y = GetTerrainHeightAndNormal(pos)
                     BuildObject("apserv", Mission.m_HostTeam, pos)
                 end
+
+                -- Make it nice and obvious that we're doing something.
+                StartSoundEffect("iapc04.wav", Mission.m_SupplyTransport)
             end
         end
     end
@@ -401,3 +830,30 @@ end
 -- =========================
 -- Related Mission Logic
 -- =========================
+
+function TriggerPowerDownSound()
+    Mission.m_PowerDownSoundTime = Mission.m_MissionTime + SecondsToTurns(0.1)
+end
+
+function SpawnBossMine(spawnHandle)
+    local mine = BuildObject(MINE_ODF, Mission.m_EnemyTeam, GetPosition(spawnHandle))
+    SetObjectiveOn(mine)
+    AddHandleToBossObjects(mine)
+end
+
+function SpawnBossFish(spawnHandle)
+    local fish = BuildObject(FISH_ODF, Mission.m_EnemyTeam, GetPosition(spawnHandle))
+    SetObjectiveOn(fish)
+    AddHandleToBossObjects(fish)
+    Attack(fish, GetPlayerHandle(GetRandomInt(1, _Cooperative.m_TotalPlayerCount)))
+end
+
+function AddHandleToBossObjects(bossHandle)
+    Mission.m_BossObjects[#Mission.m_BossObjects + 1] = bossHandle
+end
+
+function ResetNozzleHealthAndHighlight(nozzleHandle)
+    SetMaxHealth(nozzleHandle, 6500)
+    SetCurHealth(nozzleHandle, 6500)
+    SetObjectiveOn(nozzleHandle)
+end

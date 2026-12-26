@@ -1,0 +1,33 @@
+[GameObjectClass]
+classLabel = "mcurmin"
+maxHealth = 0
+canInteract = 0
+canDetect = 0
+canTarget = 0
+
+effectHard1 = "M-Curtain"
+effectName1 = "noz_mine.field"
+
+[MineClass]
+lifeSpan = 1e6 // 1e30 broke something and MagnetMineClass didn't repel ordnance.
+
+[MagnetMineClass]
+triggerDelay = 0.1
+fieldRadius = 40.0
+objPushCenter = -10.0
+objPushEdge = 25.0
+ordPushCenter = 100.0
+ordPushEdge = 500.0
+ordDragEdge = 1.0
+
+[Field]
+renderBase = "draw_sphere"
+textureName = "vsmoke.tga"
+textureBlend = "one one modulate"
+startColor = "0 127 255 0"
+finishColor = "0 127 255 127"
+startRadius = 1.0
+finishRadius = 30.0
+animateTime = 1.0
+latitudeBands = 8
+longitudeSegments = 16

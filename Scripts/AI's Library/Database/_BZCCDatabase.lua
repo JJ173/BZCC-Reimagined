@@ -89,6 +89,18 @@ BZCCDatabase = {
         FLEEING = "Fleeing",
         FOLLOWING = "Following",
     },
+    AudioCategories = {
+        AUDIO_CAT_UNKNOWN = 0,
+        AUDIO_CAT_UNIT_DLG = 1,
+        AUDIO_CAT_MISSION_DLG = 2,
+        AUDIO_CAT_INTERFACE = 3,
+        AUDIO_CAT_WEAPON = 4,
+        AUDIO_CAT_ORDNANCE = 5,
+        AUDIO_CAT_EXPLOSION = 6,
+        AUDIO_CAT_ENGINE = 7,
+        AUDIO_CAT_AMBIENT = 8,
+        AUDIO_CAT_MUSIC = 9
+    },
     BaneMaps = {
         "dunesi.trn",
         "chill.trn",
