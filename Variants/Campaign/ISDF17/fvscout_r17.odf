@@ -1,0 +1,14 @@
+[GameObjectClass]
+classLabel = "fvscout_r"
+
+[CraftClass]
+OffensiveProcessIsTenaciousAITeam = true
+OffensiveProcessIsDistractableAITeam = false
+SitAttackAllowIndependence = true
+engageRange = 250.0
+
+[HoverCraftClass]
+
+[MorphTankClass]
+
+[DeployableClass]

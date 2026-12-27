@@ -22,13 +22,13 @@ local m_GameTPS = GetTPS()
 local m_MissionName = _BZCCDatabase.Missions.ISDF17
 
 -- Time between "Supplies" for difficulty.
-local SupplyDropCooldown = { 20, 30, 40 }
+local SupplyDropCooldown = { 30, 45, 60 }
 
 -- Weapons for the fishies for difficulty.
 local FishWeapons = { "gcoretur", "giongn_c", "ggauss_c" }
 
 -- Weapons for the Scouts for difficulty.
-local ScoutWeapons = { "gsplasma_c", "gsonic_c", "garc_c" }
+local ScoutWeapons = { "gsplasma_c", "gquill_c", "garc_c" }
 
 -- Constants that don't require sync.
 local NEW_PLAYER_HEALTH = 4000
@@ -37,9 +37,11 @@ local MAX_TIME_VALUE = 999999.9
 local FISH_ODF = 'fc111100'
 local NOZ_MINE_ODF = 'noz_mine'
 local NOZ_ODF = 'ibnozz01_x'
-local SCOUT_ODF = 'fvscout_r'
+local SCOUT_ODF = 'fvscout_r17'
 local STASIS_ODF = 'gshield'
 local MINE_ODF = 'Cseeker'
+local DROPSHIP_ODF = 'ivpdrop2'
+local MALFUNCTIONING_ROBOT_ODF = 'malfunctioning_bot'
 
 local MissionPhase = {
     FIND_CORE = 1,
@@ -141,7 +143,7 @@ local Mission = {
     m_Noz2Shield = nil,
     m_Noz3Shield = nil,
     m_Noz4Shield = nil,
- 
+
     m_Spawner1 = nil,
     m_Spawner2 = nil,
     m_Spawner3 = nil,
@@ -163,10 +165,10 @@ local Mission = {
     m_SoundPoleF = nil,
 
     m_SupplyTransport = nil,
-
     m_CoreAlarmSound = nil,
 
     m_BossObjects = {},
+    m_MalfunctioningRobots = {},
 
     m_DeadNozzleCount = 0,
 
@@ -181,11 +183,21 @@ local Mission = {
     m_SwapTurret2 = false,
     m_SwapTurret3 = false,
 
+    m_Collapse1 = false,
+    m_Collapse2 = false,
+    m_Collapse3 = false,
+
+    m_Fox1 = false,
+    m_Fox2 = false,
+
     m_FirstObjectiveSet = false,
     m_RobotMessagePlayed = false,
     m_ShieldDoorsPlayed = false,
     m_NearCorePlayed = false,
     m_ShieldsLowered = false,
+    m_NozzlesHighlighted = false,
+    m_PlayerAtDropship = false,
+    m_PlanetGoBoom = false,
 
     m_BossMinesSpawned = false,
     m_BossFishSpawned = false,
@@ -200,12 +212,15 @@ local Mission = {
     m_MissionOver = false,
 
     m_PowerDownSoundTime = MAX_TIME_VALUE,
+    m_CollapseSoundTime = MAX_TIME_VALUE,
+
+    m_ResetQuakeTime = 0,
     m_SupplyTransportDelayTime = 0,
     m_MissionDelayTime = 0,
-
     m_BossFishSpawnDelay = 0,
     m_BossScionSpawnDelay = 0,
     m_CrystalSpinSideTime = 0,
+    m_PlanetGoBoomTime = 0,
 
     m_CurrentPhase = MissionPhase.FIND_CORE,
     m_FindCorePhase = FindCoreState.INTRO,
@@ -247,6 +262,7 @@ local FindCoreHandlers = {
             SetMaxHealth(pHandle, NEW_PLAYER_HEALTH)
             SetCurHealth(pHandle, NEW_PLAYER_HEALTH)
             GiveWeapon(pHandle, "gspstab_c")
+            GiveWeapon(pHandle, "gchain_c")
         end
 
         Mission.m_ShieldA = GetHandle("shielda")
@@ -297,11 +313,6 @@ local FindCoreHandlers = {
         Mission.m_Noz3 = GetHandle("noz3")
         Mission.m_Noz4 = GetHandle("noz4")
 
-        SetMaxHealth(Mission.m_Noz1, 0)
-        SetMaxHealth(Mission.m_Noz2, 0)
-        SetMaxHealth(Mission.m_Noz3, 0)
-        SetMaxHealth(Mission.m_Noz4, 0)
-
         Mission.m_Spawner1 = GetHandle("spawner1")
         Mission.m_Spawner2 = GetHandle("spawner2")
         Mission.m_Spawner3 = GetHandle("spawner3")
@@ -323,14 +334,6 @@ local FindCoreHandlers = {
         Mission.m_SoundPoleF = GetHandle("sound_polef")
 
         Mission.m_SupplyTransport = GetHandle("SupplyTransport")
-
-        -- REMOVE THIS!
-        RemoveObject(Mission.m_ShieldE)
-
-        SetPosition(GetPlayerHandle(1), "core_debug")
-        Mission.m_ShieldFDown = true
-        RemoveObject(Mission.m_ShieldF)
-        -- END REMOVE THIS
 
         Mission.m_SupplyTransportDelayTime = Mission.m_MissionTime + SecondsToTurns(SupplyDropCooldown[Mission.m_MissionDifficulty])
         Mission.m_MissionDelayTime = Mission.m_MissionTime + SecondsToTurns(2)
@@ -482,6 +485,10 @@ local BossHandlers = {
         Mission.m_BossPhase = BossState.HIGHLIGHT
     end,
     [BossState.HIGHLIGHT] = function()
+        if (Mission.m_NozzlesHighlighted) then
+            return
+        end
+
         if (not IsAudioMessageFinished(Mission.m_Audioclip, Mission.m_AudioTimer, Mission.m_MissionTime, Mission.m_IsCooperativeMode)) then
             return
         end
@@ -498,7 +505,10 @@ local BossHandlers = {
         SetTeamNum(Mission.m_Noz3, Mission.m_EnemyTeam)
         SetTeamNum(Mission.m_Noz4, Mission.m_EnemyTeam)
 
-        Mission.m_BossPhase = BossState.RAISE_SHIELDS
+        SetObjectiveOn(Mission.m_Noz1)
+        SetObjectiveOn(Mission.m_Noz2)
+        SetObjectiveOn(Mission.m_Noz3)
+        SetObjectiveOn(Mission.m_Noz4)
     end,
     [BossState.RAISE_SHIELDS] = function()
         -- The sequence here is pretty simple. The nozzles become unkillable until the player kills all hostile objects in
@@ -549,13 +559,12 @@ local BossHandlers = {
             SpawnBossMine(Mission.m_Spawner2)
             SpawnBossMine(Mission.m_Spawner3)
             SpawnBossMine(Mission.m_Spawner4)
-            SpawnBossMine(Mission.m_Spawner5)
             Mission.m_BossMinesSpawned = true
         end
 
         if (not Mission.m_BossFishSpawned and Mission.m_BossFishSpawnDelay < Mission.m_MissionTime) then
-            SpawnBossFish(Mission.m_Spawner2)
-            SpawnBossFish(Mission.m_Spawner4)
+            SpawnBossFish(Mission.m_Spawner1)
+            SpawnBossFish(Mission.m_Spawner1)
             Mission.m_BossFishSpawned = true
         end
 
@@ -618,7 +627,16 @@ local RetreatHandlers = {
             return
         end
 
-        Mission.m_Dropship = BuildObject("ivpdrop2", Mission.m_HostTeam , "dropship_spawn")
+        Mission.m_CollapseA = ReplaceObject(Mission.m_CollapseA, "cbroadA4")
+        Mission.m_CollapseB = ReplaceObject(Mission.m_CollapseB, "cbroadA4")
+        Mission.m_CollapseC = ReplaceObject(Mission.m_CollapseC, "cbroadA4")
+        Mission.m_Dropship = BuildObject(DROPSHIP_ODF, Mission.m_HostTeam, "dropship_spawn")
+
+        -- Spawn a few "Malfunctioning" bots around the map. When the player approaches, they'll explode.
+        for i = 1, 8 do
+            BuildObject(MALFUNCTIONING_ROBOT_ODF, Mission.m_EnemyTeam, "malfunctioning_bot_" .. i)
+        end
+
         StartEarthQuake(15)
         Mission.m_MissionDelayTime = Mission.m_MissionTime + SecondsToTurns(1.5)
 
@@ -638,6 +656,8 @@ local RetreatHandlers = {
             return
         end
 
+        Mission.m_PlanetGoBoomTime = Mission.m_MissionTime + SecondsToTurns(100)
+
         SetObjectiveName(Mission.m_Dropship, TranslateString("Mission1702"))
         SetObjectiveOn(Mission.m_Dropship)
         SetAnimation(Mission.m_Dropship, "deploy", 1)
@@ -649,6 +669,61 @@ local RetreatHandlers = {
         Mission.m_RetreatPhase = RetreatState.RUN
     end,
     [RetreatState.RUN] = function()
+        if (not Mission.m_Collapse1 and IsPlayerWithinDistance(Mission.m_CollapseA, 100, _Cooperative.m_TotalPlayerCount)) then
+            PerformTunnelCollapse(Mission.m_CollapseA)
+            Mission.m_Collapse1 = true
+        end
+
+        if (not Mission.m_Collapse2 and IsPlayerWithinDistance(Mission.m_CollapseB, 100, _Cooperative.m_TotalPlayerCount)) then
+            PerformTunnelCollapse(Mission.m_CollapseB)
+            Mission.m_Collapse2 = true
+        end
+
+        if (not Mission.m_Collapse3 and IsPlayerWithinDistance(Mission.m_CollapseC, 100, _Cooperative.m_TotalPlayerCount)) then
+            PerformTunnelCollapse(Mission.m_CollapseC)
+            Mission.m_Collapse3 = true
+        end
+
+        if (Mission.m_CollapseSoundTime < Mission.m_MissionTime) then
+            AudioMessage("xcollapse.wav")
+            Mission.m_CollapseSoundTime = Mission.m_MissionTime + SecondsToTurns(MAX_TIME_VALUE)
+        end
+
+        if (Mission.m_ResetQuakeTime < Mission.m_MissionTime) then
+            StopEarthQuake()
+            StartEarthQuake(15)
+            Mission.m_ResetQuakeTime = Mission.m_MissionTime + SecondsToTurns(MAX_TIME_VALUE)
+        end
+
+        if (not Mission.m_PlayerAtDropship and IsPlayerWithinDistance("end_mission", 40, _Cooperative.m_TotalPlayerCount)) then
+            if (Mission.m_IsCooperativeMode) then
+                NoteGameoverWithCustomMessage("Mission Accomplished.")
+                DoGameover(0.1)
+            else
+                SucceedMission(GetTime() + 0.1, "isdf17w1.txt")
+            end
+
+            Mission.m_MissionOver = true
+            Mission.m_PlayerAtDropship = true
+        end
+
+        if (not Mission.m_PlanetGoBoom and Mission.m_PlanetGoBoomTime < Mission.m_MissionTime) then
+            for i = 1, _Cooperative.m_TotalPlayerCount do
+                Damage(GetPlayerHandle(i), 10000)
+            end
+
+            AddObjectiveOverride("isdf1705.otf", "WHITE", 10, true, Mission.m_IsCooperativeMode)
+
+            if (Mission.m_IsCooperativeMode) then
+                NoteGameoverWithCustomMessage("You failed to escape the imploding planet.")
+                DoGameover(2)
+            else
+                FailMission(GetTime() + 2, "isdf17L1.txt")
+            end
+
+            Mission.m_MissionOver = true
+            Mission.m_PlanetGoBoom = true
+        end
     end
 }
 
@@ -669,6 +744,8 @@ function InitialSetup()
     end
 
     PreloadODF(SCOUT_ODF)
+    PreloadODF(DROPSHIP_ODF)
+    PreloadODF(MALFUNCTIONING_ROBOT_ODF)
 end
 
 function Save()
@@ -707,6 +784,13 @@ function AddObject(h)
 
         local cfg = GetCfg(h)
 
+        if (cfg == MALFUNCTIONING_ROBOT_ODF) then
+            Mission.m_MalfunctioningRobots[#Mission.m_MalfunctioningRobots + 1] = h
+            SetIndependence(h, 0)
+            LookAt(h, h, 1)
+            return
+        end
+
         if (cfg == FISH_ODF) then
             GiveWeapon(h, FishWeapons[Mission.m_MissionDifficulty])
             return
@@ -714,6 +798,7 @@ function AddObject(h)
 
         if (cfg == SCOUT_ODF) then
             GiveWeapon(h, ScoutWeapons[Mission.m_MissionDifficulty])
+            GiveWeapon(h, "gseeker")
 
             if (Mission.m_MissionDifficulty > _BZCCDatabase.Difficulty.DIFFICULTY_EASY) then
                 GiveWeapon(h, STASIS_ODF)
@@ -727,7 +812,9 @@ function AddObject(h)
 end
 
 function DeleteObject(h)
-    if (GetCfg(h) == NOZ_ODF) then
+    local cfg = GetCfg(h)
+
+    if (cfg == NOZ_ODF) then
         Mission.m_DeadNozzleCount = Mission.m_DeadNozzleCount + 1
 
         if (Mission.m_DeadNozzleCount == 4) then
@@ -736,6 +823,10 @@ function DeleteObject(h)
         else
             Mission.m_BossPhase = BossState.RAISE_SHIELDS
         end
+    end
+
+    if (cfg == MALFUNCTIONING_ROBOT_ODF) then
+        TableRemoveByHandle(Mission.m_MalfunctioningRobots, h)
     end
 end
 
@@ -771,11 +862,18 @@ function Update()
                 Mission.m_CrystalSpinSideTime = Mission.m_MissionTime + SecondsToTurns(5)
                 Mission.m_CrystalSide = true
             elseif (Mission.m_CrystalSide and not Mission.m_CrystalSpinSide and Mission.m_CrystalSpinSideTime < Mission.m_MissionTime) then
-                SetAnimation(Mission.m_BigDaddy, "spinside", 1)
+                SetAnimation(Mission.m_BigDaddy, "spinside", 0)
                 Mission.m_CrystalSpinSide = true
             elseif (Mission.m_CrystalSpinSide and not Mission.m_CrystalFall and Mission.m_DeadNozzleCount == 4) then
                 SetAnimation(Mission.m_BigDaddy, "fall", 1)
                 Mission.m_CrystalFall = true
+            end
+
+            -- Force the "Malfunctioning" bots to explode if the player gets too close.
+            for _, bot in pairs(Mission.m_MalfunctioningRobots) do
+                if (IsAround(bot) and IsPlayerWithinDistance(bot, 75, _Cooperative.m_TotalPlayerCount)) then
+                    Damage(bot, 10000)
+                end
             end
 
             -- Drop Service Pods from the Supply Transport every 20 seconds for a player.
@@ -842,7 +940,10 @@ function SpawnBossMine(spawnHandle)
 end
 
 function SpawnBossFish(spawnHandle)
-    local fish = BuildObject(FISH_ODF, Mission.m_EnemyTeam, GetPosition(spawnHandle))
+    local pos = GetPositionNear(spawnHandle, 10, 15)
+    pos.y = pos.y + 200
+
+    local fish = BuildObject(FISH_ODF, Mission.m_EnemyTeam, pos)
     SetObjectiveOn(fish)
     AddHandleToBossObjects(fish)
     Attack(fish, GetPlayerHandle(GetRandomInt(1, _Cooperative.m_TotalPlayerCount)))
@@ -856,4 +957,18 @@ function ResetNozzleHealthAndHighlight(nozzleHandle)
     SetMaxHealth(nozzleHandle, 6500)
     SetCurHealth(nozzleHandle, 6500)
     SetObjectiveOn(nozzleHandle)
+end
+
+function PerformTunnelCollapse(collapseHandle)
+    if (not IsAround(collapseHandle)) then
+        return
+    end
+
+    StopEarthQuake()
+    StartEarthQuake(50)
+
+    SetAnimation(collapseHandle, "collapse", 1)
+
+    Mission.m_CollapseSoundTime = Mission.m_MissionTime + SecondsToTurns(1)
+    Mission.m_ResetQuakeTime = Mission.m_MissionTime + SecondsToTurns(6)
 end

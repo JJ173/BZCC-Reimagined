@@ -1,0 +1,20 @@
+[GameObjectClass]
+classLabel = "fc111100"
+pilotConfig = "ispilo"
+
+aiName = "TugFriend"
+aiName = "TugEnemy"
+
+weaponName1 = ""
+weaponName2 = ""
+
+effectHard2 = "hp_com"
+effectName2 = "dmgvhcl4"
+effectHard3 = "hp_eyepoint"
+effectName3 = "dmgvhcl3"
+effectHard4 = "hp_emit_1"
+effectName4 = "dmgvhcl1"
+
+[CraftClass]
+
+[HoverCraftClass]
